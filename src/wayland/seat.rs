@@ -208,6 +208,31 @@ pub fn parse_number_key(keysym: u32) -> Option<usize> {
     }
 }
 
+/// Cardinal arrow key direction for radial keyboard navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrowDir {
+    Left,
+    Up,
+    Right,
+    Down,
+}
+
+#[inline]
+pub fn parse_arrow_key(keysym: u32) -> Option<ArrowDir> {
+    match keysym {
+        0xff51 | 0xff96 => Some(ArrowDir::Left),
+        0xff52 | 0xff97 => Some(ArrowDir::Up),
+        0xff53 | 0xff98 => Some(ArrowDir::Right),
+        0xff54 | 0xff99 => Some(ArrowDir::Down),
+        _ => None,
+    }
+}
+
+#[inline]
+pub fn is_confirm_key(keysym: u32) -> bool {
+    matches!(keysym, 0xff0d | 0xff8d | 13 | 0x20)
+}
+
 /// Convert an XKB keysym into a printable character if applicable.
 #[inline]
 pub fn keysym_to_char(keysym: u32) -> Option<char> {
@@ -505,14 +530,14 @@ impl SeatHandler {
         None
     }
 
-    fn execute_left_click(&mut self, menu: &mut MenuState) -> Option<ActionId> {
-        // 1. CenterHub
-        if menu.center_hovered {
-            menu.transition_close_animated(None);
-            return None;
-        }
-
-        // 2. OuterSubRing
+    /// Execute whichever outer sub-slice or main slice is currently hovered.
+    /// Returns `Some(ActionId)` if a slice action triggered and closed the menu.
+    fn activate_hovered(
+        &self,
+        menu: &mut MenuState,
+        close_on_inactive_sub: bool,
+        focus_first_sub: bool,
+    ) -> Option<ActionId> {
         if menu.active_sub_tier.is_some() && menu.outer_hovered_index >= 0 {
             let idx = menu.outer_hovered_index as usize;
             if idx < menu.sub_slices.len() {
@@ -522,11 +547,12 @@ impl SeatHandler {
                     return Some(act);
                 }
             }
-            menu.transition_close_animated(None);
+            if close_on_inactive_sub {
+                menu.transition_close_animated(None);
+            }
             return None;
         }
 
-        // 3. MainRing
         if menu.hovered_index >= 0 {
             let idx = menu.hovered_index as usize;
             if idx < menu.current_slices.len() {
@@ -534,6 +560,14 @@ impl SeatHandler {
                 if slice.has_sub_tier {
                     if let Some(tier) = slice.sub_tier_type {
                         menu.toggle_sub_tier(menu.hovered_index, tier);
+                        if focus_first_sub
+                            && menu.active_sub_tier.is_some()
+                            && !menu.sub_slices.is_empty()
+                        {
+                            menu.outer_hovered_index = 0;
+                            menu.anim.outer_hover_factor = 0.0;
+                            menu.anim.outer_hover_elapsed = 0.0;
+                        }
                         return None;
                     }
                 } else if let Some(action) = &slice.action {
@@ -542,7 +576,22 @@ impl SeatHandler {
                     return Some(act);
                 }
             }
+        }
+        None
+    }
+
+    fn execute_left_click(&mut self, menu: &mut MenuState) -> Option<ActionId> {
+        // 1. CenterHub
+        if menu.center_hovered {
+            menu.transition_close_animated(None);
             return None;
+        }
+
+        // 2. OuterSubRing or 3. MainRing
+        let has_target = (menu.active_sub_tier.is_some() && menu.outer_hovered_index >= 0)
+            || menu.hovered_index >= 0;
+        if has_target {
+            return self.activate_hovered(menu, true, false);
         }
 
         // 4. Outside
@@ -550,8 +599,87 @@ impl SeatHandler {
         None
     }
 
+    /// Move selection along the active ring or sub-tier using arrow keys.
+    /// When no slice is active yet, pressing an arrow key activates an item first.
+    pub fn navigate_arrow(&mut self, menu: &mut MenuState, dir: ArrowDir) {
+        if matches!(menu.phase, MenuPhase::Hidden | MenuPhase::ClosingAnimated { .. })
+            || menu.adding_slice.is_some()
+            || menu.drag.is_dragging
+        {
+            return;
+        }
+
+        menu.flick_mode_armed = false;
+        menu.center_hovered = false;
+
+        if menu.active_sub_tier.is_some() && !menu.sub_slices.is_empty() {
+            let count = menu.sub_slices.len() as i32;
+            match dir {
+                ArrowDir::Down => {
+                    if menu.parent_slice_index >= 0 && menu.hovered_index != menu.parent_slice_index
+                    {
+                        menu.hovered_index = menu.parent_slice_index;
+                        menu.anim.hover_factor = 0.0;
+                        menu.anim.hover_elapsed = 0.0;
+                    }
+                    menu.close_sub_tier();
+                }
+                ArrowDir::Left | ArrowDir::Right | ArrowDir::Up => {
+                    let cur = menu.outer_hovered_index;
+                    let next = if cur < 0 || cur >= count {
+                        match dir {
+                            ArrowDir::Left => count - 1,
+                            _ => 0,
+                        }
+                    } else {
+                        match dir {
+                            ArrowDir::Right => (cur + 1) % count,
+                            ArrowDir::Left => (cur + count - 1) % count,
+                            ArrowDir::Up => cur,
+                            ArrowDir::Down => cur,
+                        }
+                    };
+                    if menu.outer_hovered_index != next {
+                        menu.outer_hovered_index = next;
+                        menu.anim.outer_hover_factor = 0.0;
+                        menu.anim.outer_hover_elapsed = 0.0;
+                    }
+                }
+            }
+            return;
+        }
+
+        let count = menu.current_slices.len() as i32;
+        if count == 0 {
+            return;
+        }
+
+        let cur = menu.hovered_index;
+        let next = if cur < 0 || cur >= count {
+            match dir {
+                ArrowDir::Up | ArrowDir::Right => 0,
+                ArrowDir::Left => count - 1,
+                ArrowDir::Down => (count / 2) % count,
+            }
+        } else {
+            match dir {
+                ArrowDir::Right => (cur + 1) % count,
+                ArrowDir::Left => (cur + count - 1) % count,
+                ArrowDir::Down | ArrowDir::Up => (cur + count / 2) % count,
+            }
+        };
+
+        if menu.hovered_index != next {
+            menu.hovered_index = next;
+            menu.anim.hover_factor = 0.0;
+            menu.anim.hover_elapsed = 0.0;
+        }
+    }
+
     /// Handles keyboard key events.
     ///
+    /// - Arrow keys -> highlight / navigate radial options (Down jumps opposite side)
+    /// - Enter / Space -> execute currently highlighted slice or toggle its sub-tier
     /// - Escape -> calls `menu.handle_escape()`
     /// - 1-9 keys -> calls `menu.handle_number_key(n)`
     /// - Key release of Super or Tab -> if `flick_mode_armed && cursor_moved_flick`: execute currently hovered slice immediately
@@ -603,7 +731,29 @@ impl SeatHandler {
             return None;
         }
 
-        // 3. Number keys 1..9
+        // 3. Arrow key navigation
+        if let Some(dir) = parse_arrow_key(keysym) {
+            if state == KeyState::Pressed {
+                self.navigate_arrow(menu, dir);
+            }
+            return None;
+        }
+
+        // 4. Confirm highlighted slice (Enter / KP_Enter / Space)
+        if is_confirm_key(keysym) {
+            if state == KeyState::Pressed {
+                if matches!(menu.phase, MenuPhase::Hidden | MenuPhase::ClosingAnimated { .. })
+                    || menu.adding_slice.is_some()
+                    || menu.drag.is_dragging
+                {
+                    return None;
+                }
+                return self.activate_hovered(menu, false, true);
+            }
+            return None;
+        }
+
+        // 5. Number keys 1..9
         if let Some(n) = parse_number_key(keysym) {
             if state == KeyState::Pressed {
                 if menu.adding_slice.is_some() {
@@ -1336,6 +1486,158 @@ mod tests {
         menu.hovered_index = 0;
         let flick_act = seat.handle_key_event(&mut menu, 0xffeb, KeyState::Released);
         assert_eq!(flick_act, None);
+    }
+
+    #[test]
+    fn test_arrow_key_activation_and_navigation() {
+        let mut seat = SeatHandler::new();
+        let mut menu = MenuState::new(RadialConfig::default(), false);
+        menu.phase = MenuPhase::Opening;
+        menu.flick_mode_armed = true;
+        menu.center_hovered = true;
+        menu.current_slices = (0..8)
+            .map(|i| {
+                let mut s = make_slice(&format!("s{}", i), &format!("Slice {}", i), i);
+                s.action = Some(match i {
+                    0 => ActionId::Terminal,
+                    4 => ActionId::Calc,
+                    _ => ActionId::FileSearch,
+                });
+                s
+            })
+            .collect();
+
+        // Confirm while nothing hovered does not close or fire
+        assert_eq!(seat.handle_key_event(&mut menu, 0xff0d, KeyState::Pressed), None);
+        assert_eq!(menu.hovered_index, -1);
+
+        // Initial Right press activates slice 0 and clears center_hovered & flick_mode_armed
+        assert_eq!(seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed), None);
+        assert_eq!(menu.hovered_index, 0);
+        assert!(!menu.center_hovered);
+        assert!(!menu.flick_mode_armed);
+        assert_eq!(menu.anim.hover_factor, 0.0);
+
+        // Right steps clockwise, wrapping around 7 -> 0
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 1);
+        seat.handle_key_event(&mut menu, 0xff51, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 0);
+        // Left from 0 wraps counter-clockwise to 7
+        seat.handle_key_event(&mut menu, 0xff51, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 7);
+
+        // Down jumps to opposite side of 8-slice dial: 7 <-> 3, 0 <-> 4
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 3);
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 4);
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 0);
+
+        // Starting from unhovered state with Left / Down
+        menu.hovered_index = -1;
+        seat.handle_key_event(&mut menu, 0xff51, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 7);
+        menu.hovered_index = -1;
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 4);
+
+        // Return executes highlighted slice (4 -> Calc) and starts ClosingAnimated
+        let act = seat.handle_key_event(&mut menu, 0xff0d, KeyState::Pressed);
+        assert_eq!(act, Some(ActionId::Calc));
+        assert_eq!(
+            menu.phase,
+            MenuPhase::ClosingAnimated {
+                pending_action: Some(ActionId::Calc)
+            }
+        );
+
+        // Odd slice count (7 slices): Down jumps across the circle (0 -> 3 -> 6)
+        menu.phase = MenuPhase::Open;
+        menu.current_slices.pop();
+        menu.hovered_index = 0;
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 3);
+        seat.handle_key_event(&mut menu, 0xff52, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 6);
+    }
+
+    #[test]
+    fn test_arrow_key_sub_tier_navigation() {
+        let mut seat = SeatHandler::new();
+        let mut menu = MenuState::new(RadialConfig::default(), false);
+        menu.phase = MenuPhase::Open;
+        let mut term = make_slice("term", "Terminal", 0);
+        term.action = Some(ActionId::Terminal);
+        let mut scratch = make_slice("scratch", "Scratchpad", 1);
+        scratch.has_sub_tier = true;
+        scratch.sub_tier_type = Some(SubTierType::Scratchpad);
+        menu.current_slices = vec![term, scratch];
+
+        // Up highlights 0, Right moves to 1 (Scratchpad)
+        seat.handle_key_event(&mut menu, 0xff52, KeyState::Pressed);
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 1);
+
+        // Enter opens Scratchpad sub-tier and highlights outer_hovered_index = 0
+        assert_eq!(seat.handle_key_event(&mut menu, 0xff0d, KeyState::Pressed), None);
+        assert_eq!(menu.active_sub_tier, Some(SubTierType::Scratchpad));
+        assert_eq!(menu.outer_hovered_index, 0);
+
+        // Right/Left navigate inside sub-slices with wraparound
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.outer_hovered_index, 1);
+        seat.handle_key_event(&mut menu, 0xff51, KeyState::Pressed);
+        seat.handle_key_event(&mut menu, 0xff51, KeyState::Pressed);
+        assert_eq!(menu.outer_hovered_index, 7);
+
+        // Down inside sub-tier closes sub-tier back to parent slice
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.active_sub_tier, None);
+        assert_eq!(menu.hovered_index, 1);
+
+        // Re-open sub-tier, move to Workspace 2, Space/Return executes it
+        seat.handle_key_event(&mut menu, 0xff0d, KeyState::Pressed);
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        let sub_act = seat.handle_key_event(&mut menu, 0x20, KeyState::Pressed);
+        assert_eq!(sub_act, Some(ActionId::MoveToWorkspace(2)));
+    }
+
+    #[test]
+    fn test_arrow_key_guards() {
+        let mut seat = SeatHandler::new();
+        let mut menu = MenuState::new(RadialConfig::default(), false);
+        menu.phase = MenuPhase::Open;
+
+        // Empty slices: safe no-op
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, -1);
+
+        // Blocked while adding_slice or dragging or closing
+        menu.current_slices = vec![make_slice("a", "A", 0), make_slice("b", "B", 1)];
+        menu.adding_slice = Some(crate::state::menu::AddingSliceState {
+            action_id: "x".into(),
+            icon: "x".into(),
+            label: "X".into(),
+            target_index: 0,
+            current_x: 0.0,
+            current_y: 0.0,
+        });
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, -1);
+        menu.adding_slice = None;
+
+        menu.drag.is_dragging = true;
+        seat.handle_key_event(&mut menu, 0xff53, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, -1);
+        menu.drag.is_dragging = false;
+
+        // Single slice wraps safely onto 0
+        menu.current_slices.truncate(1);
+        menu.hovered_index = 0;
+        seat.handle_key_event(&mut menu, 0xff54, KeyState::Pressed);
+        assert_eq!(menu.hovered_index, 0);
     }
 }
 
