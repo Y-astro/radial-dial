@@ -1,140 +1,68 @@
-# Radial Dial (Rust)
+# Radial Dial
 
-A standalone, ultra-low-resource native Wayland radial menu daemon designed for **Hyprland**.
+Radial Dial is a Rust radial menu for Hyprland. Open it at your cursor to switch windows, launch apps, or reach folders. The dial adapts to the desktop, terminals, browsers, editors, media players, and file managers.
 
-Completely migrated from the original 5,179-line QML + Python implementation to pure Rust.
+![The default Radial Dial on a plain desktop](https://raw.githubusercontent.com/Y-astro/radial-dial/f857f5265f98eef976d9c962b8d5b71e5bfdb23e/default-dial.png)
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Radial Dial Architecture                 │
-├──────────────────────────────┬──────────────────────────────┤
-│ Wayland Layer Shell          │ smithay-client-toolkit (SCT) │
-│ 2D Vector Rasterizer         │ tiny-skia (SIMD-accelerated) │
-│ Font Shaping & Text Engine   │ cosmic-text + FreeType       │
-│ Asynchronous Runtime & IPC   │ tokio                        │
-│ Configuration & Serde        │ serde_json (~/.config/...)   │
-└──────────────────────────────┴──────────────────────────────┘
-```
+## Get started
 
----
+Use a Linux Wayland session running Hyprland. The shortcuts below use Hyprland's Lua configuration. The packaged binary targets x86-64 Linux with a Debian 12 userspace baseline and `libxkbcommon`. The dial was tested with Hyprland 0.57.2. Install [Material Symbols Rounded](https://fonts.google.com/icons) for menu icons and `xdg-utils` to open folders with your default file manager.
 
-## Performance Comparison
+Download the Linux x86-64 archive and `SHA256SUMS` from [Releases](https://github.com/Y-astro/radial-dial/releases/latest). In the download directory, check the archive with `sha256sum -c SHA256SUMS`, extract it, and run `./install.sh` inside the extracted directory.
 
-| Metric | Original (Quickshell QML + Python) | Migrated (Standalone Rust) |
-| :--- | :--- | :--- |
-| **Idle Memory (RSS)** | **~965 MB** (shared with shell) | **~8–12 MB** |
-| **Idle CPU** | **~15%** | **0.0%** |
-| **Cold Startup Latency** | ~30–80 ms (Python spawn) | **< 1 ms** |
-| **Frame Rate** | 60 FPS (Qt Quick scenegraph) | **125 FPS** (8ms frame ticker) |
-| **External Dependencies** | Python 3, Qt6, Quickshell | Pure compiled static binary |
+To build from source, install Rust 1.89 or newer, a C compiler, `pkg-config`, and the `libxkbcommon` development headers. Clone the repository and run the installer.
 
----
-
-## Features
-
-- **5 Dynamic Context Modes**: Automatically adapts dial slices to the focused window:
-  - **Desktop / Default**: Launchers, scratchpad, wallpapers, system tools.
-  - **Terminal (`kitty`, `alacritty`, `foot`, `konsole`)**: New window, clear terminal, open CWD in file manager, launch CLI agents.
-  - **Browser (`firefox`, `zen`, `chrome`, `brave`)**: Live browser tabs, new tab, duplicate tab, reopen closed tab.
-  - **Code Editor (`code`, `cursor`, `nvim`)**: Command palette, embedded terminal, git status, code formatting, run build.
-  - **Media Player (`mpv`, `spotify`, `vlc`)**: Play/pause, next/previous track, volume adjustment.
-- **Hierarchical Sub-Rings**:
-  - **Active Windows**: Lists all running client windows with workspace indicators.
-  - **Clipboard History**: Query and paste recent `cliphist` clips with UTF-8 preview.
-  - **Audio Sinks**: Switch default audio output sink using PipeWire / `wpctl`.
-  - **Browser Tabs**: Real-time browser tab switching via WebExtension shared-memory sync.
-  - **File Jump**: Configurable quick-jump destinations with in-dial folder picker.
-  - **Scratchpad**: Send window to special workspace slots (1–8).
-- **Gestures & Controls**:
-  - **Hold-and-Flick**: Hold `Super+Tab`, flick towards a slice, release within 80ms to trigger without releasing cursor.
-  - **Sticky Mode**: Tap `Super+Tab` quickly to keep menu open until clicked or dismissed.
-  - **Mouse Wheel**: Adjust volume over audio slices or brightness over display slices.
-  - **Drag-to-Reorder**: Drag any slice to reorder slots on the fly; configuration saves automatically.
-  - **Hotkey Badges**: Press `1`–`9` to immediately trigger corresponding slices.
-  - **In-Dial Customizer**: Right-click any slice to open the in-menu slice swap and target editor.
-  - **Folder Browser**: Built-in modal directory navigator with block device detection and `udisksctl` auto-mounting.
-
----
-
-## Geometry & Visuals
-
-- Slices rendered as floating concentric arcs with uniform parallel Euclidean gaps (`8.5 px`).
-- Physical spring ripple displacement on hover: hovered slice expands radially by 7px and widens by 3.2°, while neighbor slices push outward in a spring wave.
-- Material Symbols Rounded font glyph rendering with automatic font discovery from system and user font paths.
-
----
-
-## Installation
-
-### Prerequisites
-- Linux with Wayland compositor (Hyprland recommended)
-- Rust toolchain (`cargo`, `rustc` 1.80+)
-- System utilities: `socat`, `cliphist`, `wpctl` (PipeWire), `wtype`, `grim`, `slurp`
-
-### Build & Install
 ```bash
-git clone https://github.com/your-username/radial-dial-rust.git
-cd radial-dial-rust
+git clone https://github.com/Y-astro/radial-dial.git
+cd radial-dial
 ./install.sh
 ```
 
-The installer will:
-1. Compile `radial-dial` and `radial-tabs-host` in release mode.
-2. Install binaries to `~/.local/bin/`.
-3. Register the browser extension native messaging host manifest.
-4. Set up systemd user service `radial-dial.service`.
+If your session manager starts `graphical-session.target` and imports the Wayland environment into systemd, enable the installed user service.
 
-### Enable the Daemon
 ```bash
 systemctl --user enable --now radial-dial.service
 ```
 
----
-
-## Hyprland Keybind Configuration
-
-Add this binding to `~/.config/hypr/hyprland/keybinds.lua` (or `hyprland.conf`):
+For a Hyprland session you start yourself, run `~/.local/bin/radial-dial` from that session. To start it at login, add this to your Hyprland Lua configuration.
 
 ```lua
--- Trigger radial dial at current cursor position
-hl.bind("SUPER + Tab", hl.dsp.exec_cmd("radial-dial toggle"),
-    { description = "Radial Dial: Toggle at cursor" })
-
--- Emergency failsafe: immediately kill all radial dial processes
-hl.bind("SUPER + ALT + grave", hl.dsp.exec_cmd("radial-nuke"),
-    { description = "Radial Dial: Emergency failsafe kill" })
+hl.on("hyprland.start", function()
+    hl.exec_cmd("~/.local/bin/radial-dial")
+end)
 ```
 
----
+Add this binding to your Hyprland Lua configuration.
+
+```lua
+hl.bind("SUPER + Tab", hl.dsp.exec_cmd("~/.local/bin/radial-dial toggle"))
+```
+
+`radial-dial open`, `close`, and `toggle` are also available from the command line. Run `./uninstall.sh` from the source or release directory to remove the installed daemon and service. Saved layouts stay in `~/.config/radialMenu/`. Stop a manually launched daemon with Ctrl+C before uninstalling it. When upgrading a running user service, restart it with `systemctl --user restart radial-dial.service`.
+
+## Controls
+
+- Click a slice to select it or open its sub-ring.
+- Use the arrow keys to highlight a slice, then Enter or Space to select it. Number keys select the numbered slices.
+- Press Escape to back out or close the dial. With the `Super+Tab` binding, you can also hold the keys, move toward a slice, and release to select it.
+- Drag slices to reorder them. Right-click a slice to open the customizer.
+
+![The Active Apps sub-ring expanded around the main dial](https://raw.githubusercontent.com/Y-astro/radial-dial/f857f5265f98eef976d9c962b8d5b71e5bfdb23e/active-apps.png)
 
 ## Configuration
 
-Settings are saved in `~/.config/radialMenu/config.json` (100% backward-compatible with the QML schema):
+Layouts and folder shortcuts are saved in `~/.config/radialMenu/config.json`. The customizer writes this file when you save a change. Set `RADIAL_CONFIG_PATH` in the daemon's environment to use another file.
 
-```json
-{
-  "globalSlices": ["scratchpad", "terminal", "wallpapers", "btop", "session", "filejump", "calc", "active_apps"],
-  "kittySlices": ["scratchpad", "kitty_new_window", "kitty_agy", "kitty_clear", "kitty_dolphin", "active_apps"],
-  "browserSlices": ["scratchpad", "browsertabs", "browser_new_tab", "browser_close_tab", "browser_dup_tab", "browser_reopen_tab", "active_apps"],
-  "fileJumpTargets": [
-    { "id": "downloads", "label": "Downloads", "path": "~/Downloads", "icon": "download" },
-    { "id": "documents", "label": "Documents", "path": "~/Documents", "icon": "description" },
-    { "id": "pictures", "label": "Pictures", "path": "~/Pictures", "icon": "photo" },
-    { "id": "music", "label": "Music", "path": "~/Music", "icon": "music_note" },
-    { "id": "home", "label": "Home", "path": "~", "icon": "home" },
-    { "id": "temp", "label": "Temp", "path": "/tmp", "icon": "folder_delete" }
-  ]
-}
-```
+Existing layouts keep their saved slices. Missing fields use the built-in defaults. The terminal layout uses the historical `kittySlices` key even when the focused terminal is a different app.
 
----
+Application actions use the corresponding installed tools. Browser and editor shortcuts use `wtype`, media controls use `playerctl`, and volume uses `wpctl` or `pactl`. File Jump can also copy files from the Wayland clipboard into a target folder when `wl-paste` is installed. It skips existing names.
 
-## Testing
+Quickshell actions and the Dolphin file converter are available through the customizer. The converter's tools depend on the target format. The browser tab-sync extension is experimental and requires separate setup. The core installer installs the dial and service.
 
-Run the full automated test suite:
+## Development
 
 ```bash
-cargo test
+cargo test --locked
 ```
 
-All 146 unit and integration tests covering geometry math, easing curves, context resolution, config persistence, IPC, input hit-testing, and 2D canvas rendering should pass cleanly.
+[MIT license](LICENSE)
