@@ -239,13 +239,17 @@ impl MenuState {
             })
             .collect();
 
-        if self.context == Context::Browser {
+        if self.context == Context::Browser && self.current_slices.iter().any(|slice| {
+            slice.sub_tier_type == Some(SubTierType::BrowserTabs)
+        }) {
             self.refresh_browser_tabs();
         } else {
             self.browser_tabs.clear();
         }
 
-        if self.context == Context::FileManager {
+        if self.context == Context::FileManager && self.current_slices.iter().any(|slice| {
+            slice.sub_tier_type == Some(SubTierType::FileConverter)
+        }) {
             self.refresh_file_manager_selection();
         } else {
             self.selected_files.clear();
@@ -1100,7 +1104,9 @@ mod tests {
 
     #[test]
     fn test_dynamic_browser_tabs_per_browser() {
-        let mut menu = MenuState::new(RadialConfig::default(), false);
+        let mut config = RadialConfig::default();
+        config.browser_slices.insert(1, "browsertabs".into());
+        let mut menu = MenuState::new(config, false);
 
         // 1. Open on Terminal: browser_tabs must be empty, no resource consumption
         let kitty_ctx = make_test_context("kitty", "~");
@@ -1239,7 +1245,9 @@ mod tests {
 
     #[test]
     fn test_filemanager_context_menu() {
-        let mut menu = MenuState::new(RadialConfig::default(), false);
+        let mut config = RadialConfig::default();
+        config.filemanager_slices.extend(["file_converter", "terminal_here", "copy_path", "new_folder"].map(String::from));
+        let mut menu = MenuState::new(config, false);
         let ctx = make_test_context("org.kde.dolphin", "Downloads — Dolphin");
         menu.transition_open(ctx);
         assert_eq!(menu.context, Context::FileManager);

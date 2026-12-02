@@ -73,17 +73,17 @@ pub struct RadialConfig {
 }
 
 fn default_global_slices() -> Vec<String> {
-    vec!["scratchpad", "terminal", "wallpapers", "btop", "session", "filejump", "calc", "active_apps"]
+    vec!["scratchpad", "terminal", "dolphin", "filejump", "active_apps"]
         .into_iter().map(String::from).collect()
 }
 
 fn default_kitty_slices() -> Vec<String> {
-    vec!["scratchpad", "kitty_new_window", "kitty_agy", "kitty_clear", "kitty_dolphin", "active_apps"]
+    vec!["scratchpad", "kitty_new_window", "kitty_clear", "filejump", "active_apps"]
         .into_iter().map(String::from).collect()
 }
 
 fn default_browser_slices() -> Vec<String> {
-    vec!["scratchpad", "browsertabs", "browser_new_tab", "browser_close_tab", "browser_dup_tab", "browser_reopen_tab", "active_apps"]
+    vec!["scratchpad", "browser_new_tab", "browser_close_tab", "browser_reopen_tab", "active_apps"]
         .into_iter().map(String::from).collect()
 }
 
@@ -93,12 +93,12 @@ fn default_code_slices() -> Vec<String> {
 }
 
 fn default_media_slices() -> Vec<String> {
-    vec!["scratchpad", "media_play_pause", "media_prev", "media_next", "volume_up", "volume_down", "audio_sink", "active_apps"]
+    vec!["scratchpad", "media_play_pause", "media_prev", "media_next", "volume_up", "volume_down", "active_apps"]
         .into_iter().map(String::from).collect()
 }
 
 fn default_filemanager_slices() -> Vec<String> {
-    vec!["scratchpad", "file_converter", "terminal_here", "copy_path", "new_folder", "filejump", "active_apps"]
+    vec!["scratchpad", "filejump", "terminal", "active_apps"]
         .into_iter().map(String::from).collect()
 }
 
@@ -133,6 +133,9 @@ impl RadialConfig {
     /// Load from ~/.config/radialMenu/config.json
     /// Returns Default if file doesn't exist or is malformed
     pub fn load() -> Self {
+        if let Some(path) = std::env::var_os("RADIAL_CONFIG_PATH").filter(|path| !path.is_empty()) {
+            return Self::load_from(std::path::Path::new(&path));
+        }
         let path = shellexpand::tilde("~/.config/radialMenu/config.json").to_string();
         Self::load_from(std::path::Path::new(&path))
     }
@@ -292,10 +295,8 @@ impl RadialConfig {
         if let Some(path) = &self.custom_path {
             return self.save_to(path);
         }
-        if let Ok(env_path) = std::env::var("RADIAL_CONFIG_PATH") {
-            if !env_path.is_empty() {
-                return self.save_to(std::path::Path::new(&env_path));
-            }
+        if let Some(path) = std::env::var_os("RADIAL_CONFIG_PATH").filter(|path| !path.is_empty()) {
+            return self.save_to(std::path::Path::new(&path));
         }
         #[cfg(test)]
         {
@@ -477,19 +478,19 @@ mod tests {
     #[test]
     fn test_default_global_slices() {
         let cfg = RadialConfig::default();
-        assert_eq!(cfg.global_slices, vec!["scratchpad","terminal","wallpapers","btop","session","filejump","calc","active_apps"]);
+        assert_eq!(cfg.global_slices, vec!["scratchpad","terminal","dolphin","filejump","active_apps"]);
     }
 
     #[test]
     fn test_default_kitty_slices() {
         let cfg = RadialConfig::default();
-        assert_eq!(cfg.kitty_slices, vec!["scratchpad","kitty_new_window","kitty_agy","kitty_clear","kitty_dolphin","active_apps"]);
+        assert_eq!(cfg.kitty_slices, vec!["scratchpad","kitty_new_window","kitty_clear","filejump","active_apps"]);
     }
 
     #[test]
     fn test_default_browser_slices() {
         let cfg = RadialConfig::default();
-        assert_eq!(cfg.browser_slices, vec!["scratchpad","browsertabs","browser_new_tab","browser_close_tab","browser_dup_tab","browser_reopen_tab","active_apps"]);
+        assert_eq!(cfg.browser_slices, vec!["scratchpad","browser_new_tab","browser_close_tab","browser_reopen_tab","active_apps"]);
     }
 
     #[test]
@@ -501,13 +502,13 @@ mod tests {
     #[test]
     fn test_default_media_slices() {
         let cfg = RadialConfig::default();
-        assert_eq!(cfg.media_slices, vec!["scratchpad","media_play_pause","media_prev","media_next","volume_up","volume_down","audio_sink","active_apps"]);
+        assert_eq!(cfg.media_slices, vec!["scratchpad","media_play_pause","media_prev","media_next","volume_up","volume_down","active_apps"]);
     }
 
     #[test]
     fn test_default_filemanager_slices() {
         let cfg = RadialConfig::default();
-        assert_eq!(cfg.filemanager_slices, vec!["scratchpad","file_converter","terminal_here","copy_path","new_folder","filejump","active_apps"]);
+        assert_eq!(cfg.filemanager_slices, vec!["scratchpad","filejump","terminal","active_apps"]);
     }
 
     #[test]

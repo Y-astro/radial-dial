@@ -389,7 +389,7 @@ pub fn find_gecko_sessionstore_path(pid: i64, lower_class: &str) -> Option<PathB
     }
 
     // 2. Fallback: Search candidate directories for the browser class
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/astro".to_string());
+    let home = std::env::var("HOME").ok().filter(|home| !home.is_empty())?;
     let mut patterns = Vec::new();
 
     if lower_class.contains("zen") {
@@ -525,7 +525,7 @@ pub fn parse_chromium_session_file<P: AsRef<Path>>(path: P) -> Option<Vec<Browse
 
 /// Locate Chromium / Brave / Chrome Session_* file
 pub fn find_chromium_session_path(_pid: i64, lower_class: &str) -> Option<PathBuf> {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/astro".to_string());
+    let home = std::env::var("HOME").ok().filter(|home| !home.is_empty())?;
     let mut base_dirs = Vec::new();
 
     if lower_class.contains("brave") {

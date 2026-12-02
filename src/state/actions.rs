@@ -1205,11 +1205,18 @@ pub fn open_terminal_in_dolphin(pid: i64, title: &str) {
     exec(&cmd);
 }
 
-pub fn open_terminal_new_window(pid: i64, title: &str) {
-    let cwd = resolve_terminal_cwd(pid, title);
-    let cwd_str = cwd.to_string_lossy().replace('"', "\\\"");
-    let cmd = format!("(kitty --directory \"{}\" || alacritty --working-directory \"{}\" || foot -D \"{}\" || kitty || alacritty || foot) &", cwd_str, cwd_str, cwd_str);
-    exec(&cmd);
+fn shell_arg(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn terminal_in_directory_command(path: &str) -> String {
+    let path = shell_arg(path);
+    format!("(kitty --directory {path} || alacritty --working-directory {path} || foot -D {path} || konsole --workdir {path} || xterm) &")
+}
+
+fn open_folder_command(path: &str) -> String {
+    let path = shell_arg(path);
+    format!("(xdg-open {path} || dolphin {path} || nautilus {path} || thunar {path}) &")
 }
 
 /// Get the shell command associated with an ActionId, if any.
@@ -1218,7 +1225,7 @@ pub fn get_command(action: &ActionId) -> Option<String> {
         ActionId::Terminal => Some("kitty || alacritty || foot || konsole || xterm &".into()),
         ActionId::Calc => Some("kcalc || qalculate-gtk || gnome-calculator &".into()),
         ActionId::FileSearch => Some("fuzzel || krunner || rofi -show drun &".into()),
-        ActionId::Dolphin => Some("dolphin || nautilus || thunar || xdg-open ~ &".into()),
+        ActionId::Dolphin => Some(open_folder_command(&shellexpand::tilde("~"))),
         ActionId::Browser => Some("xdg-open 'https://' &".into()),
         ActionId::Editor => Some("code || cursor || kitty -e nvim || xdg-open ~ &".into()),
         ActionId::Btop => Some("kitty -e btop || alacritty -e btop || foot btop &".into()),
@@ -1257,11 +1264,7 @@ pub fn get_command(action: &ActionId) -> Option<String> {
         ActionId::BrowserReopenTab => Some("wtype -M ctrl -M shift -k t -m shift -m ctrl &".into()),
         ActionId::KittyNewWindow { pid, title } => {
             let cwd = resolve_terminal_cwd(*pid, title);
-            let cwd_str = cwd.to_string_lossy().replace('"', "\\\"");
-            Some(format!(
-                "(kitty --directory \"{}\" || alacritty --working-directory \"{}\" || foot -D \"{}\" || kitty || alacritty || foot) &",
-                cwd_str, cwd_str, cwd_str
-            ))
+            Some(terminal_in_directory_command(&cwd.to_string_lossy()))
         }
         ActionId::KittyAgy { pid, title, address, is_terminal } => {
             if *is_terminal && !address.is_empty() {
@@ -1342,14 +1345,11 @@ pub fn get_command(action: &ActionId) -> Option<String> {
         ActionId::SetSink(id) => Some(format!("wpctl set-default {}", id)),
         ActionId::JumpToFile(path) => {
             let exp = shellexpand::tilde(path).to_string();
-            Some(format!("(dolphin \"{}\" || xdg-open \"{}\") &", exp, exp))
+            Some(open_folder_command(&exp))
         },
         ActionId::OpenTerminalHere { path } => {
             let exp = shellexpand::tilde(path).to_string();
-            Some(format!(
-                "(kitty --directory \"{}\" || alacritty --working-directory \"{}\" || foot -D \"{}\" || konsole --workdir \"{}\" || kitty || xterm) &",
-                exp, exp, exp, exp
-            ))
+            Some(terminal_in_directory_command(&exp))
         }
         ActionId::CopyFilePath { path } => {
             let exp = shellexpand::tilde(path).to_string();
@@ -1378,9 +1378,6 @@ pub fn execute(action: &ActionId) {
         }
         ActionId::KittyDolphin { pid, title } => {
             open_terminal_in_dolphin(*pid, title);
-        }
-        ActionId::KittyNewWindow { pid, title } => {
-            open_terminal_new_window(*pid, title);
         }
         ActionId::ConvertFile { files, target_format, merge } => {
             crate::ipc::converter::execute_conversion(files, target_format, *merge);
@@ -1477,7 +1474,7 @@ pub fn auto_mount_if_needed(target_path: &str) -> String {
 /// Universal File Jump handler matching QML performFileJump:
 /// 1. Auto-mount removable/unmounted drives via udisksctl if needed
 /// 2. If clipboard has file URIs, copy them to destination and notify
-/// 3. Open directory in file manager (dolphin, fallback xdg-open)
+/// 3. Open directory in the default file manager
 pub fn perform_file_jump(path: &str) {
     let resolved_path = auto_mount_if_needed(path);
     let p = std::path::Path::new(&resolved_path);
@@ -1509,11 +1506,7 @@ pub fn perform_file_jump(path: &str) {
                         if src_path.exists() {
                             if let Some(file_name) = src_path.file_name() {
                                 let target_file = dest_dir.join(file_name);
-                                if src_path.is_dir() {
-                                    if copy_dir_all(src_path, &target_file).is_ok() {
-                                        copied += 1;
-                                    }
-                                } else if std::fs::copy(src_path, &target_file).is_ok() {
+                                if copy_new(src_path, &target_file).is_ok() {
                                     copied += 1;
                                 }
                             }
@@ -1546,20 +1539,34 @@ pub fn perform_file_jump(path: &str) {
         "~"
     };
 
-    let cmd = format!("(dolphin \"{}\" || xdg-open \"{}\") &", target, target);
-    exec(&cmd);
+    exec(&open_folder_command(&shellexpand::tilde(target)));
 }
 
-fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
-        if ty.is_dir() {
-            copy_dir_all(&entry.path(), &dst.join(entry.file_name()))?;
-        } else {
-            std::fs::copy(entry.path(), dst.join(entry.file_name()))?;
+fn copy_new(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    let metadata = src.symlink_metadata()?;
+    if metadata.is_dir() {
+        let parent = dst.parent().ok_or_else(|| std::io::Error::other("missing destination parent"))?;
+        if parent.canonicalize()?.starts_with(src.canonicalize()?) {
+            return Err(std::io::Error::other("cannot copy a directory into itself"));
         }
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_new(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else if metadata.is_file() {
+        let mut input = std::fs::File::open(src)?;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+        let result = std::io::copy(&mut input, &mut output)
+            .and_then(|_| output.set_permissions(metadata.permissions()));
+        if result.is_err() {
+            let _ = std::fs::remove_file(dst);
+        }
+        result?;
+    } else if metadata.file_type().is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
+    } else {
+        return Err(std::io::Error::other("unsupported file type"));
     }
     Ok(())
 }
@@ -1750,10 +1757,10 @@ mod tests {
             Some("wpctl set-default 55".into())
         );
 
-        let jump = ActionId::JumpToFile("/home/astro/Downloads".into());
+        let jump = ActionId::JumpToFile("/home/demo/Downloads".into());
         assert_eq!(
             get_command(&jump),
-            Some("(dolphin \"/home/astro/Downloads\" || xdg-open \"/home/astro/Downloads\") &".into())
+            Some("(xdg-open '/home/demo/Downloads' || dolphin '/home/demo/Downloads' || nautilus '/home/demo/Downloads' || thunar '/home/demo/Downloads') &".into())
         );
 
         // KittyAgy: Not in terminal (e.g. on desktop) -> launches terminal running agy
@@ -1835,6 +1842,22 @@ mod tests {
     }
 
     #[test]
+    fn test_file_jump_copy_preserves_existing_destination() {
+        let dir = std::env::temp_dir().join(format!("radial-copy-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("source");
+        let destination = dir.join("destination");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::write(&destination, b"existing").unwrap();
+        assert!(copy_new(&source, &destination).is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        assert!(copy_new(&source, &source).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
+        assert!(copy_new(&dir, &dir.join("child")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn test_resolve_terminal_cwd() {
         let current_pid = std::process::id() as i64;
         let cwd = resolve_terminal_cwd(current_pid, "");
@@ -1847,7 +1870,11 @@ mod tests {
 
     #[test]
     fn test_extract_path_from_title() {
-        assert!(extract_path_from_title("~/Documents - fish").is_some());
+        let existing = std::env::temp_dir();
+        assert_eq!(
+            extract_path_from_title(&format!("{} - fish", existing.display())),
+            Some(existing.canonicalize().unwrap()),
+        );
         assert!(extract_path_from_title("~ - fish").is_some());
         assert!(extract_path_from_title("nonexistent_random_xyz_title_12345").is_none());
     }

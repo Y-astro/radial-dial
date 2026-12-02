@@ -1,7 +1,6 @@
 //! radial-dial — Native Wayland radial menu daemon for Hyprland.
 //!
-//! Replaces the QML + Python radialMenu with a high-performance, low-memory
-//! (~8-12 MB) standalone Rust daemon.
+//! Standalone Rust port of the original QML and Python menu.
 
 pub mod font;
 pub mod ipc;
@@ -9,11 +8,12 @@ pub mod renderer;
 pub mod state;
 pub mod wayland;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use smithay_client_toolkit as sctk;
 use sctk::{
     compositor::{CompositorHandler, CompositorState},
@@ -71,8 +71,6 @@ use wayland::layer_surface::RadialSurface;
 use wayland::seat::{
     is_escape, is_left_button, is_right_button, keysym_to_char, ButtonState, KeyState, SeatHandler,
 };
-
-const SOCKET_PATH: &str = "/tmp/radial-dial.sock";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // App
@@ -2430,6 +2428,35 @@ fn parse_hex_color(hex: &str) -> Color {
 // Main Entrypoint
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn control_socket_path() -> Result<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .context("XDG_RUNTIME_DIR must be an absolute path in the Hyprland session")?;
+    Ok(runtime.join("radial-dial.sock"))
+}
+
+fn bind_control_socket(path: &Path) -> Result<(tokio::net::UnixListener, File)> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    lock.try_lock().context("another radial-dial daemon is running")?;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => std::fs::remove_file(path)?,
+        Ok(_) => bail!("refusing to replace non-socket path {}", path.display()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("bind control socket {}", path.display()))?;
+    Ok((listener, lock))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -2438,40 +2465,30 @@ async fn main() -> Result<()> {
         match cmd.as_str() {
             "open" | "close" | "toggle" => {
                 use tokio::io::AsyncWriteExt;
-                let mut connected = false;
-                for _ in 0..3 {
-                    if let Ok(mut stream) = tokio::net::UnixStream::connect(SOCKET_PATH).await {
-                        let _ = stream.write_all(cmd.as_bytes()).await;
-                        let _ = stream.flush().await;
-                        connected = true;
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(40)).await;
-                }
-                if connected {
+                let socket_path = control_socket_path()?;
+                if let Ok(mut stream) = tokio::net::UnixStream::connect(&socket_path).await {
+                    stream.write_all(cmd.as_bytes()).await?;
                     return Ok(());
                 }
 
                 // If not running, start the service and retry
-                let _ = std::process::Command::new("systemctl")
+                let _ = tokio::process::Command::new("systemctl")
                     .args(["--user", "start", "radial-dial.service"])
-                    .status();
-                for _ in 0..10 {
+                    .status().await;
+                for _ in 0..20 {
                     tokio::time::sleep(Duration::from_millis(50)).await;
-                    if let Ok(mut stream) = tokio::net::UnixStream::connect(SOCKET_PATH).await {
-                        let _ = stream.write_all(cmd.as_bytes()).await;
-                        let _ = stream.flush().await;
+                    if let Ok(mut stream) = tokio::net::UnixStream::connect(&socket_path).await {
+                        stream.write_all(cmd.as_bytes()).await?;
                         return Ok(());
                     }
                 }
-                eprintln!("Failed to connect to radial-dial daemon on {}", SOCKET_PATH);
-                std::process::exit(1);
+                bail!("could not reach the radial-dial daemon at {}", socket_path.display());
             }
             "--help" | "-h" => {
                 println!("radial-dial: Native Wayland Radial Menu Daemon\n\nUsage:\n  radial-dial          Start daemon\n  radial-dial toggle   Toggle dial visibility\n  radial-dial open     Open dial at cursor\n  radial-dial close    Close dial\n");
                 return Ok(());
             }
-            _ => {}
+            _ => bail!("unknown command {cmd:?}. Run radial-dial --help for usage."),
         }
     }
 
@@ -2479,13 +2496,9 @@ async fn main() -> Result<()> {
     log::info!("Starting radial-dial daemon...");
 
     // Check Wayland display connection
-    let conn = match Connection::connect_to_env() {
-        Ok(c) => c,
-        Err(e) => {
-            log::warn!("Could not connect to Wayland display: {:?}. Running in headless/mock mode.", e);
-            return run_headless_daemon().await;
-        }
-    };
+    let socket_path = control_socket_path()?;
+    let conn = Connection::connect_to_env()
+        .context("could not connect to Wayland. Start radial-dial from the Hyprland session")?;
 
     use std::os::fd::AsFd;
     use tokio::io::unix::AsyncFd;
@@ -2506,13 +2519,10 @@ async fn main() -> Result<()> {
 
     // Start background system theme colors watcher
     let (colors_tx, mut colors_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let _colors_watcher = {
+    let watch_dir_str = shellexpand::tilde("~/.local/state/quickshell/user/generated").to_string();
+    let watch_dir = Path::new(&watch_dir_str);
+    let _colors_watcher = if watch_dir.is_dir() {
         use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
-        let watch_dir_str = shellexpand::tilde("~/.local/state/quickshell/user/generated").to_string();
-        let watch_dir = std::path::Path::new(&watch_dir_str);
-        if !watch_dir.exists() {
-            let _ = std::fs::create_dir_all(watch_dir);
-        }
         let tx = colors_tx.clone();
         match RecommendedWatcher::new(
             move |res: notify::Result<notify::Event>| {
@@ -2538,29 +2548,33 @@ async fn main() -> Result<()> {
                 None
             }
         }
+    } else {
+        None
     };
 
     // UNIX Domain Socket Listener for hotkey activation
-    let _ = std::fs::remove_file(SOCKET_PATH);
-    let listener = tokio::net::UnixListener::bind(SOCKET_PATH)?;
-    log::info!("Listening on UNIX socket: {}", SOCKET_PATH);
-
-    let running = Arc::new(AtomicBool::new(true));
-    let r_sig = running.clone();
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        r_sig.store(false, Ordering::SeqCst);
-    });
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let (listener, _socket_lock) = bind_control_socket(&socket_path)?;
+    log::info!("Listening on UNIX socket: {}", socket_path.display());
 
     let mut frame_interval = tokio::time::interval(Duration::from_millis(8));
 
-    while running.load(Ordering::SeqCst) {
+    let result = loop {
         tokio::select! {
+            _ = interrupt.recv() => break Ok(()),
+            _ = terminate.recv() => break Ok(()),
             // Read incoming Wayland socket events from Hyprland (configure, frame callback, pointer, keys)
             Ok(mut ready) = async_fd.readable() => {
                 ready.clear_ready();
                 if let Some(guard) = conn.prepare_read() {
-                    let _ = guard.read();
+                    use wayland_client::backend::WaylandError;
+                    match guard.read() {
+                        Ok(_) => {}
+                        Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(err) => break Err(anyhow::Error::new(err).context("Wayland connection closed")),
+                    }
                 }
                 let _ = event_queue.dispatch_pending(&mut app);
             }
@@ -2569,7 +2583,7 @@ async fn main() -> Result<()> {
             Ok((mut stream, _)) = listener.accept() => {
                 use tokio::io::AsyncReadExt;
                 let mut buf = vec![0u8; 128];
-                if let Ok(n) = stream.read(&mut buf).await {
+                if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_millis(250), stream.read(&mut buf)).await {
                     let cmd = String::from_utf8_lossy(&buf[..n]).trim().to_string();
                     log::info!("Received socket command: {}", cmd);
                     match cmd.as_str() {
@@ -2642,41 +2656,31 @@ async fn main() -> Result<()> {
                 }
             }
         }
-    }
+    };
 
-    let _ = std::fs::remove_file(SOCKET_PATH);
-    log::info!("radial-dial daemon shut down cleanly.");
-    Ok(())
-}
-
-async fn run_headless_daemon() -> Result<()> {
-    log::info!("Running mock socket loop on {}", SOCKET_PATH);
-    let _ = std::fs::remove_file(SOCKET_PATH);
-    let listener = tokio::net::UnixListener::bind(SOCKET_PATH)?;
-    let config = RadialConfig::load();
-    let mut menu = MenuState::new(config, false);
-
-    loop {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            use tokio::io::AsyncReadExt;
-            let mut buf = vec![0u8; 128];
-            if let Ok(n) = stream.read(&mut buf).await {
-                let cmd = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-                log::info!("Mock received: {}", cmd);
-                if cmd == "open" {
-                    menu.transition_open(HyprContext::default());
-                } else if cmd == "close" {
-                    menu.transition_close_animated(None);
-                }
-            }
-        }
-    }
+    let _ = std::fs::remove_file(&socket_path);
+    result
 }
 
 #[cfg(test)]
 mod main_tests {
     use super::*;
     use crate::state::actions::{ActionId, SliceItem};
+
+    #[tokio::test]
+    async fn test_control_socket_refuses_second_daemon_and_recovers_stale_socket() {
+        let dir = std::env::temp_dir().join(format!("radial-control-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("radial-dial.sock");
+        let (listener, lock) = bind_control_socket(&path).unwrap();
+        let socket_before = std::fs::symlink_metadata(&path).unwrap();
+        assert!(bind_control_socket(&path).is_err());
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(socket_before.ino(), std::fs::symlink_metadata(&path).unwrap().ino());
+        drop((listener, lock));
+        drop(bind_control_socket(&path).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn test_parse_hex_color() {

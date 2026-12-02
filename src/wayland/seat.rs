@@ -789,7 +789,6 @@ impl SeatHandler {
                 } else {
                     return None;
                 };
-                crate::state::actions::execute(&act);
                 return Some(act);
             }
 
@@ -801,7 +800,6 @@ impl SeatHandler {
                 } else {
                     return None;
                 };
-                crate::state::actions::execute(&act);
                 return Some(act);
             }
 

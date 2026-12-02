@@ -272,12 +272,4 @@ mod tests {
         let deserialized: GpuProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(p, deserialized);
     }
-
-    #[test]
-    fn test_live_detect_gpu_profile() {
-        let cfg = make_test_config(None);
-        let profile = detect_gpu_profile(&cfg);
-        // On this host with NVIDIA RTX 5060, it detects HighPerformance
-        assert_eq!(profile, GpuProfile::HighPerformance);
-    }
 }
