@@ -40,6 +40,65 @@ hl.bind("SUPER + Tab", hl.dsp.exec_cmd("~/.local/bin/radial-dial toggle"))
 
 `radial-dial open`, `close`, and `toggle` are also available from the command line. Run `./uninstall.sh` from the source or release directory to remove the installed daemon and service. Saved layouts stay in `~/.config/radialMenu/`. Stop a manually launched daemon with Ctrl+C before uninstalling it. When upgrading a running user service, restart it with `systemctl --user restart radial-dial.service`.
 
+### NixOS
+
+The flake builds the `radial-dial` and `radial-tabs-host` binaries.
+
+Run it directly:
+
+```bash
+nix run github:Y-astro/radial-dial
+```
+
+Build it:
+
+```bash
+nix build github:Y-astro/radial-dial
+./result/bin/radial-dial --help
+```
+
+Add it to a NixOS configuration:
+
+```nix
+# flake.nix
+{
+  inputs.radial-dial.url = "github:Y-astro/radial-dial";
+
+  outputs = { nixpkgs, radial-dial, ... }: {
+    nixosConfigurations.<host> = nixpkgs.lib.nixosSystem {
+      modules = [
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            radial-dial.packages.${pkgs.system}.default
+          ];
+        })
+      ];
+    };
+  };
+}
+```
+
+Start it from your Hyprland Lua configuration using the Nix store path:
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("radial-dial")
+end)
+```
+
+```lua
+hl.bind("SUPER + Tab", hl.dsp.exec_cmd("radial-dial toggle"))
+```
+
+If you use a systemd user service on NixOS, point `ExecStart` at the package binary (for example `ExecStart=%h/.nix-profile/bin/radial-dial` or the absolute store path) instead of `%h/.local/bin/radial-dial`.
+
+For development:
+
+```bash
+nix develop
+cargo build --release
+```
+
 ## Controls
 
 - Click a slice to select it or open its sub-ring.
