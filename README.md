@@ -68,8 +68,11 @@ Add it to a NixOS configuration:
     nixosConfigurations.<host> = nixpkgs.lib.nixosSystem {
       modules = [
         ({ pkgs, ... }: {
+          # Set this to your machine's platform, e.g. "aarch64-linux".
+          nixpkgs.hostPlatform = "x86_64-linux";
+
           environment.systemPackages = [
-            radial-dial.packages.${pkgs.system}.default
+            radial-dial.packages.${pkgs.stdenv.hostPlatform.system}.default
           ];
         })
       ];
@@ -77,6 +80,12 @@ Add it to a NixOS configuration:
   };
 }
 ```
+
+`nixosSystem` needs to know the target platform. Setting `nixpkgs.hostPlatform` in a
+module is the way to do that. If your configuration already imports a hardware
+configuration (for example from `nixos-hardware`), it sets `nixpkgs.hostPlatform`
+for you, so you can leave that line out and only add the `environment.systemPackages`
+entry.
 
 Start it from your Hyprland Lua configuration using the Nix store path:
 
