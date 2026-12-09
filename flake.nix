@@ -31,7 +31,7 @@
         {
           radial-dial = pkgs.rustPlatform.buildRustPackage {
             pname = "radial-dial";
-            version = "0.1.0";
+            version = "0.1.1";
 
             src = ./.;
 
