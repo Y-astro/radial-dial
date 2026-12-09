@@ -40,6 +40,74 @@ hl.bind("SUPER + Tab", hl.dsp.exec_cmd("~/.local/bin/radial-dial toggle"))
 
 `radial-dial open`, `close`, and `toggle` are also available from the command line. Run `./uninstall.sh` from the source or release directory to remove the installed daemon and service. Saved layouts stay in `~/.config/radialMenu/`. Stop a manually launched daemon with Ctrl+C before uninstalling it. When upgrading a running user service, restart it with `systemctl --user restart radial-dial.service`.
 
+### NixOS
+
+The flake builds the `radial-dial` and `radial-tabs-host` binaries.
+
+Run it directly:
+
+```bash
+nix run github:Y-astro/radial-dial
+```
+
+Build it:
+
+```bash
+nix build github:Y-astro/radial-dial
+./result/bin/radial-dial --help
+```
+
+Add it to a NixOS configuration:
+
+```nix
+# flake.nix
+{
+  inputs.radial-dial.url = "github:Y-astro/radial-dial";
+
+  outputs = { nixpkgs, radial-dial, ... }: {
+    nixosConfigurations.<host> = nixpkgs.lib.nixosSystem {
+      modules = [
+        ({ pkgs, ... }: {
+          # Set this to your machine's platform, e.g. "aarch64-linux".
+          nixpkgs.hostPlatform = "x86_64-linux";
+
+          environment.systemPackages = [
+            radial-dial.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+        })
+      ];
+    };
+  };
+}
+```
+
+`nixosSystem` needs to know the target platform. Setting `nixpkgs.hostPlatform` in a
+module is the way to do that. If your configuration already imports a hardware
+configuration (for example from `nixos-hardware`), it sets `nixpkgs.hostPlatform`
+for you, so you can leave that line out and only add the `environment.systemPackages`
+entry.
+
+Start it from your Hyprland Lua configuration using the Nix store path:
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("radial-dial")
+end)
+```
+
+```lua
+hl.bind("SUPER + Tab", hl.dsp.exec_cmd("radial-dial toggle"))
+```
+
+If you use a systemd user service on NixOS, point `ExecStart` at the package binary (for example `ExecStart=%h/.nix-profile/bin/radial-dial` or the absolute store path) instead of `%h/.local/bin/radial-dial`.
+
+For development:
+
+```bash
+nix develop
+cargo build --release
+```
+
 ## Controls
 
 - Click a slice to select it or open its sub-ring.
