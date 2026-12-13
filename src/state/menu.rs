@@ -102,7 +102,7 @@ pub fn resolve_app_icon(app_class: &str) -> &'static str {
     if c.contains("spotify") || c.contains("music") || c.contains("rhythmbox") {
         return "music_note";
     }
-    if c.contains("dolphin") || c.contains("nautilus") || c.contains("thunar") || c.contains("nemo") || c.contains("file") {
+    if c.contains("loaf") || c.contains("dolphin") || c.contains("nautilus") || c.contains("thunar") || c.contains("nemo") || c.contains("file") {
         return "folder";
     }
     if c.contains("mpv") || c.contains("vlc") || c.contains("video") || c.contains("media") {

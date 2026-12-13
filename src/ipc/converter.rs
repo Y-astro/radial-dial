@@ -160,12 +160,19 @@ pub fn resolve_filemanager_dir(pid: i64, win_title: &str, selected: &[String]) -
         }
     }
 
-    // 3. Try parsing directory from window title (e.g. "Downloads — Dolphin")
-    let cleaned_title = win_title
+    // 3. Try parsing directory from window title (e.g. "Downloads — Dolphin" or "Loaf - Downloads")
+    let stripped_title = win_title
+        .strip_prefix("[Administrator] ")
+        .unwrap_or(win_title);
+    let stripped_title = stripped_title
+        .strip_prefix("Loaf - ")
+        .or_else(|| stripped_title.strip_prefix("Loaf — "))
+        .unwrap_or(stripped_title);
+    let cleaned_title = stripped_title
         .split(" — ")
         .next()
-        .or_else(|| win_title.split(" - ").next())
-        .unwrap_or(win_title)
+        .or_else(|| stripped_title.split(" - ").next())
+        .unwrap_or(stripped_title)
         .trim();
 
     if !cleaned_title.is_empty() {

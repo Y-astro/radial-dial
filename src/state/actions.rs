@@ -673,10 +673,10 @@ pub fn function_catalogue() -> Vec<ActionDef> {
         },
         ActionDef {
             id: "kitty_dolphin",
-            label: "Open CWD in Dolphin",
+            label: "Open CWD in Files",
             icon: "folder_open",
             category: "Tools",
-            desc: "Open terminal's current directory in file manager",
+            desc: "Open terminal's current directory in default file manager",
             has_sub_tier: false,
             sub_tier_type: None,
         },
@@ -1200,9 +1200,7 @@ pub fn resolve_terminal_cwd(pid: i64, title: &str) -> std::path::PathBuf {
 
 pub fn open_terminal_in_dolphin(pid: i64, title: &str) {
     let cwd = resolve_terminal_cwd(pid, title);
-    let cwd_str = cwd.to_string_lossy().replace('"', "\\\"");
-    let cmd = format!("(dolphin \"{}\" || xdg-open \"{}\" || nautilus \"{}\" || thunar \"{}\") &", cwd_str, cwd_str, cwd_str, cwd_str);
-    exec(&cmd);
+    exec(&open_folder_command(&cwd.to_string_lossy()));
 }
 
 fn shell_arg(value: &str) -> String {
@@ -1303,11 +1301,7 @@ pub fn get_command(action: &ActionId) -> Option<String> {
         ActionId::KittyClear => Some("sleep 0.08 && wtype -M ctrl -k l -m ctrl".into()),
         ActionId::KittyDolphin { pid, title } => {
             let cwd = resolve_terminal_cwd(*pid, title);
-            let cwd_str = cwd.to_string_lossy().replace('"', "\\\"");
-            Some(format!(
-                "(dolphin \"{}\" || xdg-open \"{}\" || nautilus \"{}\" || thunar \"{}\") &",
-                cwd_str, cwd_str, cwd_str, cwd_str
-            ))
+            Some(open_folder_command(&cwd.to_string_lossy()))
         }
         ActionId::FocusWindow { address, workspace } => {
             let ws_dispatch = if !workspace.is_empty() {
@@ -1762,6 +1756,8 @@ mod tests {
             get_command(&jump),
             Some("(xdg-open '/home/demo/Downloads' || dolphin '/home/demo/Downloads' || nautilus '/home/demo/Downloads' || thunar '/home/demo/Downloads') &".into())
         );
+        let kitty_fm = ActionId::KittyDolphin { pid: 999_999_999, title: String::new() };
+        assert!(get_command(&kitty_fm).unwrap().starts_with("(xdg-open "));
 
         // KittyAgy: Not in terminal (e.g. on desktop) -> launches terminal running agy
         let agy_desktop = ActionId::KittyAgy {

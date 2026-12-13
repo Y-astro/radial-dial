@@ -71,9 +71,9 @@ pub fn resolve_context(window_class: &str, title: &str) -> Context {
         return Context::Media;
     }
 
-    // File Manager: dolphin, nautilus, thunar, nemo, pcmanfm, caja, krusader, doublecmd
+    // File Manager: loaf, dolphin, nautilus, thunar, nemo, pcmanfm, caja, krusader, doublecmd
     let filemanager_patterns = [
-        "dolphin", "nautilus", "thunar", "nemo", "pcmanfm", "caja",
+        "loaf", "dolphin", "nautilus", "thunar", "nemo", "pcmanfm", "caja",
         "io.elementary.files", "krusader", "doublecmd", "spacefm",
     ];
     if filemanager_patterns.iter().any(|p| c.contains(p)) {
@@ -153,6 +153,7 @@ mod tests {
         assert_eq!(resolve_context("org.gnome.Nautilus", ""), Context::FileManager);
         assert_eq!(resolve_context("thunar", ""), Context::FileManager);
         assert_eq!(resolve_context("nemo", ""), Context::FileManager);
+        assert_eq!(resolve_context("loaf", "Loaf - Downloads"), Context::FileManager);
     }
 
     #[test]
